@@ -77,6 +77,7 @@ class Plaxis2D:
         self.porta_output = porta_output
         self.com_campo, self.salvar_projeto = com_campo, salvar_projeto
         self.fatores = tuple(fatores)
+        self._porta_out = None
         self.log, self.diag = [], {}
 
     # ------------------------------------------------------------------ modelo
@@ -184,28 +185,62 @@ class Plaxis2D:
         return {"FS": msf, "calculo_ok": str(ok), "passos": passos, "t_calc": round(time.time() - t0, 2)}
 
     # ------------------------------------------------------------------ campo de deformação
-    def campo(self, fase, destino_npz):
-        """Grava X, Y e a deformação cisalhante incremental da última etapa (stress points)."""
-        import numpy as np
-        g = self.g_i
-        porta = tentar(self.log, "abrir Output", lambda: g.view(fase))   # devolve a porta do Output
-        porta = int(self.porta_output or _valor(porta))
-        s_o, g_o = self._new_server(self.host, porta, password=self.senha)
+    def _porta_do_output(self, fase):
+        """g_i.view() abre o projeto no Output e devolve a porta do servidor do Output. No PLAXIS 2D
+        2024.2 ele às vezes devolve algo sem porta válida quando o Output já está aberto (no lote,
+        104 casos seguidos tentaram a porta 80); nesse caso vale a última porta que funcionou."""
+        bruto = tentar(self.log, "abrir Output", lambda: self.g_i.view(fase))
+        porta = None
         try:
-            ph = g_o.Phases[-1]
-            soil = g_o.ResultTypes.Soil
-            rt = tentar(self.log, "tipo deformação",
-                        lambda: soil.IncrementalDeviatoricStrain, lambda: soil.dGammaS, lambda: soil.DeltaGamma_s)
-            X = np.array(g_o.getresults(ph, soil.X, "stresspoint"), float)
-            Y = np.array(g_o.getresults(ph, soil.Y, "stresspoint"), float)
-            V = np.array(g_o.getresults(ph, rt, "stresspoint"), float)
-            np.savez_compressed(destino_npz, x=X, y=Y, dgamma=V)
-            return {"campo": os.path.basename(destino_npz), "n_pontos": int(len(X))}
-        finally:
+            porta = int(_valor(bruto))
+        except (TypeError, ValueError):
+            import re
+            achado = re.search(r"\d{4,5}", str(_valor(bruto)))
+            porta = int(achado.group()) if achado else None
+        if not porta or porta <= 0:
+            self.log.append(f"view() devolveu {str(bruto)[:80]!r}; usando a porta anterior {self._porta_out}")
+            porta = self.porta_output or self._porta_out
+        if not porta:
+            raise ErroPlaxis(f"porta do Output desconhecida (view devolveu {str(bruto)[:80]!r})")
+        self._porta_out = porta
+        return porta
+
+    def _ler_campo(self, fase, destino_npz):
+        import numpy as np
+        porta = self._porta_do_output(fase)
+        s_o, g_o = self._new_server(self.host, porta, password=self.senha)
+        ph = g_o.Phases[-1]
+        soil = g_o.ResultTypes.Soil
+        rt = tentar(self.log, "tipo deformação",
+                    lambda: soil.IncrementalDeviatoricStrain, lambda: soil.dGammaS, lambda: soil.DeltaGamma_s)
+        X = np.array(g_o.getresults(ph, soil.X, "stresspoint"), float)
+        Y = np.array(g_o.getresults(ph, soil.Y, "stresspoint"), float)
+        V = np.array(g_o.getresults(ph, rt, "stresspoint"), float)
+        np.savez_compressed(destino_npz, x=X, y=Y, dgamma=V)
+        # sem g_o.close(): o Output fica aberto e o próximo view() só troca o projeto
+        return {"campo": os.path.basename(destino_npz), "n_pontos": int(len(X)), "porta_output": porta}
+
+    def campo(self, fase, destino_npz, limite_s=180):
+        """Grava X, Y e a deformação cisalhante incremental da última etapa (stress points).
+        Roda com tempo máximo: se o Output travar (ex.: janela de erro esperando clique), o caso
+        segue só com o FS em vez de parar o lote."""
+        import threading
+        saida = {}
+
+        def alvo():
             try:
-                g_o.close()
-            except Exception:  # noqa: BLE001
-                pass
+                saida["r"] = self._ler_campo(fase, destino_npz)
+            except Exception as e:  # noqa: BLE001
+                saida["e"] = e
+
+        t = threading.Thread(target=alvo, daemon=True)
+        t.start()
+        t.join(limite_s)
+        if t.is_alive():
+            raise ErroPlaxis(f"Output sem resposta em {limite_s} s (campo não extraído)")
+        if "e" in saida:
+            raise saida["e"]
+        return saida["r"]
 
     def _apagar_projeto_anterior(self):
         import shutil
@@ -232,7 +267,6 @@ class Plaxis2D:
         proj = os.path.join(pasta_saida, "modelo.p2dx") if pasta_saida else None
         for fator in self.fatores:
             fase = self.construir(p, variante, fator)
-            self._apagar_projeto_anterior()   # o new() já fechou o projeto do caso anterior
             if proj and (com_campo or salvar_projeto):
                 tentar(self.log, "salvar projeto", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
             r = self.calcular(fase)
@@ -248,6 +282,7 @@ class Plaxis2D:
                 r.update(self.campo(fase, os.path.join(pasta_saida, "campo.npz")))
             except Exception as e:  # noqa: BLE001 - o FS vale mesmo sem o campo
                 r["aviso_campo"] = str(e)[:300]
+        self._apagar_projeto_anterior()   # depois do view(): o Output já trocou de projeto
         if proj and salvar_projeto:
             tentar(self.log, "salvar projeto calculado", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
         elif proj and com_campo:
