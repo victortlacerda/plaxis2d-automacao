@@ -182,7 +182,7 @@ class Plaxis2D:
         """Grava X, Y e a deformação cisalhante incremental da última etapa (stress points)."""
         import numpy as np
         g = self.g_i
-        porta = tentar(self.log, "abrir Output", lambda: g.view(fase))
+        porta = tentar(self.log, "abrir Output", lambda: g.view(fase))   # devolve a porta do Output
         porta = int(self.porta_output or _valor(porta))
         s_o, g_o = self._new_server(self.host, porta, password=self.senha)
         try:
@@ -201,6 +201,21 @@ class Plaxis2D:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _apagar_projeto_anterior(self):
+        import shutil
+        proj = getattr(self, "_a_apagar", None)
+        self._a_apagar = None
+        if not proj:
+            return
+        for alvo in (proj, proj + "dat", os.path.splitext(proj)[0] + ".p2dxdat"):
+            try:
+                if os.path.isdir(alvo):
+                    shutil.rmtree(alvo)
+                elif os.path.exists(alvo):
+                    os.remove(alvo)
+            except OSError as e:
+                self.log.append(f"[aviso] não apaguei {alvo}: {e}")
+
     # ------------------------------------------------------------------ caso inteiro
     def rodar(self, p, variante, pasta_saida=None, salvar_projeto=None, com_campo=None):
         """O Output só abre projeto salvo: com campo, salva antes de calcular e apaga depois
@@ -209,9 +224,10 @@ class Plaxis2D:
         com_campo = self.com_campo if com_campo is None else com_campo
         self.log, self.diag = [], {}
         fase = self.construir(p, variante)
+        self._apagar_projeto_anterior()   # o new() já fechou o projeto do caso anterior
         proj = os.path.join(pasta_saida, "modelo.p2dx") if pasta_saida else None
         if proj and (com_campo or salvar_projeto):
-            tentar(self.log, "salvar projeto", lambda: self.s_i.save(proj))
+            tentar(self.log, "salvar projeto", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
         r = self.calcular(fase)
         if proj and com_campo:
             try:
@@ -219,6 +235,8 @@ class Plaxis2D:
             except Exception as e:  # noqa: BLE001 - o FS vale mesmo sem o campo
                 r["aviso_campo"] = str(e)[:300]
         if proj and salvar_projeto:
-            tentar(self.log, "salvar projeto calculado", lambda: self.s_i.save(proj))
+            tentar(self.log, "salvar projeto calculado", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
+        elif proj and com_campo:
+            self._a_apagar = proj        # só servia para o Output; apaga no próximo caso
         r["log_api"] = self.log[:]
         return r

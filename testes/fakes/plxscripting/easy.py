@@ -88,6 +88,9 @@ class Global:
         ph.Reached.CurrentStep = Val(42)
         ph.CalculationResult = Val("OK")
 
+    def save(self, caminho):
+        open(caminho, "w").write("falso")
+
     def view(self, ph):
         raise RuntimeError("Output indisponível no falso")
 
