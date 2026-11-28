@@ -16,6 +16,7 @@ e registra qual funcionou (`self.log`). O piloto mostra o que vale na versão in
 """
 from __future__ import annotations
 
+import math
 import os
 import time
 
@@ -67,7 +68,7 @@ def _valor(x):
 
 class Plaxis2D:
     def __init__(self, porta, senha, host="localhost", malha=0.035, max_passos=200, porta_output=None,
-                 com_campo=False, salvar_projeto=False):
+                 com_campo=False, salvar_projeto=False, fatores=(1.0, 2.0, 4.0, 8.0)):
         from plxscripting.easy import new_server
         self._new_server = new_server
         self.host, self.senha = host, senha
@@ -75,10 +76,11 @@ class Plaxis2D:
         self.malha, self.max_passos = malha, max_passos
         self.porta_output = porta_output
         self.com_campo, self.salvar_projeto = com_campo, salvar_projeto
+        self.fatores = tuple(fatores)
         self.log, self.diag = [], {}
 
     # ------------------------------------------------------------------ modelo
-    def construir(self, p, variante):
+    def construir(self, p, variante, fator=1.0):
         """p: o dict do modelo descrito no topo do módulo."""
         g, log = self.g_i, self.log
         self.s_i.new()
@@ -101,8 +103,12 @@ class Plaxis2D:
             definir(log, mat, "gammaSat", m["gamma_sat"])
             definir(log, mat, "ERef", m["E"], ("Eref",))
             definir(log, mat, "nu", m["nu"])
-            definir(log, mat, "cRef", max(m["c"], 0.1), ("cref",))   # c mínimo 0,1 kPa (estabilidade numérica)
-            definir(log, mat, "phi", m["phi"])
+            # fator > 1: resistência majorada só para a fase inicial ficar em equilíbrio (FS < 1);
+            # o FS real é SumMsf / fator, porque a fase Safety reduz c e tan(phi) na mesma proporção
+            c_uso = max(m["c"], 0.1) * fator             # c mínimo 0,1 kPa (estabilidade numérica)
+            phi_uso = math.degrees(math.atan(fator * math.tan(math.radians(m["phi"]))))
+            definir(log, mat, "cRef", c_uso, ("cref",))
+            definir(log, mat, "phi", phi_uso)
             definir(log, mat, "psi", psi)
             mats[nome] = mat
             try:
@@ -223,13 +229,21 @@ class Plaxis2D:
         salvar_projeto = self.salvar_projeto if salvar_projeto is None else salvar_projeto
         com_campo = self.com_campo if com_campo is None else com_campo
         self.log, self.diag = [], {}
-        fase = self.construir(p, variante)
-        self._apagar_projeto_anterior()   # o new() já fechou o projeto do caso anterior
         proj = os.path.join(pasta_saida, "modelo.p2dx") if pasta_saida else None
-        if proj and (com_campo or salvar_projeto):
-            tentar(self.log, "salvar projeto", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
-        r = self.calcular(fase)
-        if proj and com_campo:
+        for fator in self.fatores:
+            fase = self.construir(p, variante, fator)
+            self._apagar_projeto_anterior()   # o new() já fechou o projeto do caso anterior
+            if proj and (com_campo or salvar_projeto):
+                tentar(self.log, "salvar projeto", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
+            r = self.calcular(fase)
+            if r["FS"] > 1e-6:
+                break
+            # SumMsf = 0: a fase inicial não encontrou equilíbrio (talude com FS < 1)
+            self.log.append(f"fator {fator}: sem equilíbrio na fase inicial; majorando a resistência")
+        r["SumMsf"] = r["FS"]
+        r["fator_inicial"] = fator
+        r["FS"] = r["FS"] / fator if r["FS"] > 1e-6 else None
+        if proj and com_campo and r["FS"]:
             try:
                 r.update(self.campo(fase, os.path.join(pasta_saida, "campo.npz")))
             except Exception as e:  # noqa: BLE001 - o FS vale mesmo sem o campo
@@ -238,5 +252,7 @@ class Plaxis2D:
             tentar(self.log, "salvar projeto calculado", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
         elif proj and com_campo:
             self._a_apagar = proj        # só servia para o Output; apaga no próximo caso
+        if r["FS"] is None:
+            raise ErroPlaxis(f"sem equilíbrio inicial nem com resistência majorada {fator} vezes")
         r["log_api"] = self.log[:]
         return r

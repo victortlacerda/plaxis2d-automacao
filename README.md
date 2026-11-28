@@ -36,6 +36,12 @@ print(r["FS"])
   porque ele recusa nome errado, e só aceita atribuição direta se o proxy devolver um objeto com `.value`.
 - **`SoilModel` = 2** é Mohr-Coulomb.
 - **`MaxSteps` só pode ser alterado** depois de `Deform.UseDefaultIterationParams = False`.
+- **Taludes com FS < 1:** a fase inicial (Gravity loading) não encontra equilíbrio e a fase Safety
+  devolve ΣMsf = 0. O módulo então refaz o caso com a resistência majorada por um fator F
+  (c′ · F e tan φ′ · F; F = 2, 4 e 8, nessa ordem) só para a fase inicial ficar estável, e devolve
+  FS = ΣMsf / F. Vale porque a fase Safety reduz c′ e tan φ′ na mesma proporção. O fator usado fica
+  em `fator_inicial`. ψ continua igual ao φ′ original: o PLAXIS limita ψ ao φ′ reduzido, então o
+  mecanismo na ruptura é o mesmo.
 - **Coesão mínima de 0,1 kPa** no lugar de c = 0, para estabilidade numérica (mesmo valor usado no Slide).
 - **O Output só abre projeto salvo.** `g_i.view(fase)` num projeto "(Untitled)" fica em
   "Starting Output" para sempre e trava o servidor de scripts. Por isso o campo de deformação

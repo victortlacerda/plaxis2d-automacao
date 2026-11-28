@@ -16,4 +16,8 @@ if __name__ == "__main__":
         r = Plaxis2D(10000, "senha").rodar(MODELO, var)
         assert r["FS"] > 0, r
         print(var, r["FS"])
+    fraco = dict(MODELO, materiais={"solo": dict(MODELO["materiais"]["solo"], c=0.0, phi=20)})
+    r = Plaxis2D(10000, "senha").rodar(fraco, "psi0")
+    assert r["fator_inicial"] == 2.0 and abs(r["FS"] - (r["SumMsf"] / 2)) < 1e-9, r
+    print("FS < 1:", round(r["FS"], 4), "fator", r["fator_inicial"])
     print("OK")

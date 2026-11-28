@@ -84,6 +84,8 @@ class Global:
         ph = self.Phases[-1]
         assert ph.DeformCalcType == "Safety"
         fs = math.tan(math.radians(m.phi)) / 0.6 + m.cRef / 60.0
+        if fs < 1.0:      # imita a fase inicial sem equilíbrio
+            fs = 0.0
         ph.Reached.SumMsf = Val(round(fs, 4))
         ph.Reached.CurrentStep = Val(42)
         ph.CalculationResult = Val("OK")
