@@ -81,7 +81,7 @@ class Plaxis2D:
         self.log, self.diag = [], {}
 
     # ------------------------------------------------------------------ modelo
-    def construir(self, p, variante, fator=1.0):
+    def construir(self, p, variante, fator=1.0, msf_inc=None):
         """p: o dict do modelo descrito no topo do módulo."""
         g, log = self.g_i, self.log
         self.s_i.new()
@@ -157,6 +157,21 @@ class Plaxis2D:
         opcional(log, "parâmetros de iteração manuais",
                  lambda: fs.Deform.setproperties("UseDefaultIterationParams", False))
         opcional(log, "max passos", lambda: fs.Deform.setproperties("MaxSteps", self.max_passos))
+        if msf_inc:
+            # incremento inicial do multiplicador Msf (padrão 0,1): maior nos taludes muito resistentes,
+            # que precisam levar SumMsf a 8-11 e gastavam centenas de passos
+            opcional(log, f"incremento Msf {msf_inc}",
+                     lambda: fs.Deform.setproperties("Msf", msf_inc),
+                     lambda: fs.setproperties("Msf", msf_inc),
+                     lambda: fs.Deform.setproperties("IncrementalMsf", msf_inc),
+                     lambda: fs.Deform.setproperties("MsfIncrement", msf_inc))
+            self.diag["msf_inc_aplicado"] = not any("[ignorado] incremento Msf" in x for x in log)
+        if not getattr(self, "_deform_ecoado", False):
+            try:
+                self.diag["deform_echo"] = str(fs.Deform.echo())[:4000]
+                self._deform_ecoado = True
+            except Exception:  # noqa: BLE001
+                pass
         return fs
 
     def _achar_solo(self, res):
@@ -258,7 +273,7 @@ class Plaxis2D:
                 self.log.append(f"[aviso] não apaguei {alvo}: {e}")
 
     # ------------------------------------------------------------------ caso inteiro
-    def rodar(self, p, variante, pasta_saida=None, salvar_projeto=None, com_campo=None):
+    def rodar(self, p, variante, pasta_saida=None, salvar_projeto=None, com_campo=None, msf_inc=None):
         """O Output só abre projeto salvo: com campo, salva antes de calcular e apaga depois
         (a menos que salvar_projeto). Sem campo, nem salva: só o FS da fase Safety."""
         salvar_projeto = self.salvar_projeto if salvar_projeto is None else salvar_projeto
@@ -266,7 +281,7 @@ class Plaxis2D:
         self.log, self.diag = [], {}
         proj = os.path.join(pasta_saida, "modelo.p2dx") if pasta_saida else None
         for fator in self.fatores:
-            fase = self.construir(p, variante, fator)
+            fase = self.construir(p, variante, fator, msf_inc)
             if proj and (com_campo or salvar_projeto):
                 tentar(self.log, "salvar projeto", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
             r = self.calcular(fase)
@@ -290,4 +305,9 @@ class Plaxis2D:
         if r["FS"] is None:
             raise ErroPlaxis(f"sem equilíbrio inicial nem com resistência majorada {fator} vezes")
         r["log_api"] = self.log[:]
+        if msf_inc:
+            r["msf_inc"] = msf_inc
+            r["msf_inc_aplicado"] = self.diag.get("msf_inc_aplicado")
+        if "deform_echo" in self.diag:
+            r["deform_echo"] = self.diag["deform_echo"]
         return r

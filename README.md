@@ -2,7 +2,7 @@
 
 Automação do **PLAXIS 2D 2024.2** com Python: monta um modelo 2D de solo a partir de polígonos,
 roda **Gravity loading → Safety** (redução φ-c) e devolve o fator de segurança (ΣMsf).
-É o motor de elementos finitos do [geo-dados-sim](https://github.com/victortlacerda/geo-dados-sim),
+É o motor de elementos finitos do [dados-sim-estab-taludes](https://github.com/victortlacerda/dados-sim-estab-taludes),
 o banco sintético que compara equilíbrio limite (Slide) com elementos finitos em taludes.
 
 ```python
@@ -42,6 +42,10 @@ print(r["FS"])
   FS = ΣMsf / F. Vale porque a fase Safety reduz c′ e tan φ′ na mesma proporção. O fator usado fica
   em `fator_inicial`. ψ continua igual ao φ′ original: o PLAXIS limita ψ ao φ′ reduzido, então o
   mecanismo na ruptura é o mesmo.
+- **Taludes muito resistentes (FS de 8 a 11) são lentos:** com o incremento inicial de Msf padrão
+  (0,1), a fase Safety leva centenas de passos para chegar a ΣMsf ≈ 10 (observado: 490 s a 2.900 s
+  por caso). `rodar(..., msf_inc=0.5)` aumenta o incremento inicial; o PLAXIS ajusta o passo depois,
+  então o FS final não depende dele.
 - **Coesão mínima de 0,1 kPa** no lugar de c = 0, para estabilidade numérica (mesmo valor usado no Slide).
 - **O Output só abre projeto salvo.** `g_i.view(fase)` num projeto "(Untitled)" fica em
   "Starting Output" para sempre e trava o servidor de scripts. Por isso o campo de deformação
