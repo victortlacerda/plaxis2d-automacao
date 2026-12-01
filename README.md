@@ -50,6 +50,11 @@ print(r["FS"])
 - **O Output só abre projeto salvo.** `g_i.view(fase)` num projeto "(Untitled)" fica em
   "Starting Output" para sempre e trava o servidor de scripts. Por isso o campo de deformação
   só é extraído com `com_campo=True`, que salva o projeto antes de calcular.
+- **"Failed to load project in Output":** o Input mostra essa janela modal quando o Output não
+  consegue carregar o projeto, e fica parado até alguém clicar em OK (no lote, paradas de 5 a 12 h).
+  Duas defesas: o projeto é salvo **de novo depois do cálculo**, antes do `view()`, para o Output achar
+  os resultados no disco; e o `plaxis2d.Vigia` procura essa janela a cada 5 s e clica em OK. O vigia só
+  age numa janela de título "Error", do processo do PLAXIS, com essa mensagem.
 - **O PLAXIS pode ser reaberto já com o servidor ligado:**
   `Plaxis2DXInput.exe --AppServerPort=10000 --AppServerPassword=<senha>`.
   Ao abrir, ele mostra o aviso de licença, que precisa de um clique em Continue.

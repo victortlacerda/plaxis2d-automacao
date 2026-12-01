@@ -293,6 +293,9 @@ class Plaxis2D:
         r["fator_inicial"] = fator
         r["FS"] = r["FS"] / fator if r["FS"] > 1e-6 else None
         if proj and com_campo and r["FS"]:
+            # o Output carrega o projeto do disco: salvar depois do cálculo grava os resultados.
+            # Sem isso, o Output às vezes não acha os resultados ("Failed to load project in Output")
+            opcional(self.log, "salvar resultados", lambda: self.g_i.save(proj), lambda: self.s_i.save(proj))
             try:
                 r.update(self.campo(fase, os.path.join(pasta_saida, "campo.npz")))
             except Exception as e:  # noqa: BLE001 - o FS vale mesmo sem o campo
