@@ -6,6 +6,7 @@ O modelo é descrito por um dict independente de qualquer gerador:
      "nivel_agua": [(x, y), ...] ou [],                  # NA global (fase inicial)
      "materiais": {nome: {"gamma", "gamma_sat", "E", "nu", "c", "phi"}}}
 Variante "psi0" (psi = 0) ou "psiphi" (psi = phi, associado).
+Material com "corte_tracao": False desliga o corte de tração do Mohr-Coulomb (padrão: ligado).
 
 Fases: Initial (Gravity loading, por causa do terreno inclinado) -> Safety (redução phi-c).
 Saída: FS = SumMsf da fase Safety, passos, convergência e, se o Output responder, o campo de
@@ -111,6 +112,12 @@ class Plaxis2D:
             definir(log, mat, "cRef", c_uso, ("cref",))
             definir(log, mat, "phi", phi_uso)
             definir(log, mat, "psi", psi)
+            if m.get("corte_tracao", True) is False:
+                # Mohr-Coulomb sem corte de tração: o solo resiste à tração que o envelope permitir
+                # (o padrão do PLAXIS é corte ligado com resistência à tração zero). Se a API não
+                # aceitar, o caso dá erro em vez de calcular com o corte ligado sem avisar.
+                definir(log, mat, "TensionCutOff", False, ("UseTensionCutOff", "TensionCutoff"))
+                self.diag["corte_tracao"] = False
             mats[nome] = mat
             try:
                 self.diag[f"material_{nome}"] = str(mat.echo())[:6000]
